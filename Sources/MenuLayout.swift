@@ -13,4 +13,16 @@ enum MenuLayout {
   var arr=ordered(raw);guard let index=arr.firstIndex(of:section) else{return arr.joined(separator:",")}
   let next=index+offset;guard arr.indices.contains(next) else{return arr.joined(separator:",")};arr.swapAt(index,next);return arr.joined(separator:",")
  }
+ // Only pair adjacent gauges. Dragging either away or hiding one preserves order.
+ static func rows(_ order:String,hidden:String)->[[String]] {
+    let excluded=Self.hidden(hidden)
+    let visible=ordered(order).filter{!excluded.contains($0)}
+    var rows:[[String]]=[]
+    for id in visible {
+        if let prior=rows.last, prior.count==1, Set([prior[0],id])==Set(["cpu","memory"]) {
+            rows[rows.count-1].append(id)
+        } else {rows.append([id])}
+    }
+    return rows
+ }
 }

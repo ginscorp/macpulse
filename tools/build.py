@@ -5,7 +5,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.1.10"
-BUILD = "52"
+BUILD = "61"
 parser = argparse.ArgumentParser(description="Build MacPulse locally for Apple silicon")
 parser.add_argument("output", type=Path, help="a new folder for the build")
 ARTIFACTS = parser.parse_args().output.expanduser().resolve()

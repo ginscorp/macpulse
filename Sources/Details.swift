@@ -30,11 +30,14 @@ final class DetailReader {
     private var batteryTime = -Double.infinity,sensorTime = -Double.infinity,diskTime = -Double.infinity,ipTime = -Double.infinity,wifiTime = -Double.infinity
     private var frequencyProbe:UnsafeMutableRawPointer?,frequencyAttempted=false,frequencyTime = -Double.infinity
     deinit{stopFrequency()}
-    func sample(section:MonitorSection?,fullSensors:Bool=false)->Details {
+    func sample(section:MonitorSection?,fullSensors:Bool=false,hidden:Set<String> = [],publicIP:Bool=true)->Details {
         let now=ProcessInfo.processInfo.systemUptime
-        if now-batteryTime>=30 {batteryTime=now;result.battery=readBattery()}
+        let showSensors = section == .sensors || !hidden.contains("sensors")
+        if (section == .battery || !hidden.contains("battery") || showSensors) && now-batteryTime>=30 {
+            batteryTime=now;result.battery=readBattery()
+        }
         let full = section == .sensors && fullSensors
-        if now-sensorTime>=5 || (full && !lastFull) {
+        if showSensors && (now-sensorTime>=5 || (full && !lastFull)) {
             sensorTime=now;lastFull=full;result.sensors=sensors.sample(full:full)
             if let values=MPCopyTemperatures()?.takeRetainedValue() as? [String:NSNumber] {
                 result.sensors += values.sorted{$0.key<$1.key}.map{Sensor(id:"HID:"+$0.key,name:SensorReader.hidName($0.key),unit:"°C",value:$0.value.doubleValue)}
@@ -51,17 +54,20 @@ final class DetailReader {
                 result.cpuFrequency=available ? CPUFrequency(efficiencyMHz:values.efficiencyMHz>=0 ? values.efficiencyMHz:nil,performanceMHz:values.performanceMHz>=0 ? values.performanceMHz:nil,gpuMHz:values.gpuMHz>=0 ? values.gpuMHz:nil):nil
             }
         }
-        if now-ipTime>=10 {
+        if (section == .network || publicIP) && now-ipTime>=10 {
             ipTime=now;result.addresses=readAddresses()
             result.route=["IPv4","IPv6"].map { family in
                 let d=SCDynamicStoreCopyValue(nil,("State:/Network/Global/"+family) as CFString) as? [String:Any] ?? [:]
                 return ["PrimaryInterface","Router","PrimaryService"].map{d[$0] as? String ?? ""}.joined(separator:":")
-            }.joined(separator:"|")
+            }.joined(separator:"|") + "|" + result.addresses.keys.sorted().map{
+                $0+"="+(result.addresses[$0] ?? []).sorted().joined(separator:",")
+            }.joined(separator:";")
         }
         return result
     }
     func stopFrequency(){if let p=frequencyProbe{MPFrequencyDestroy(p)};frequencyProbe=nil;frequencyAttempted=false;frequencyTime = -.infinity;result.cpuFrequency=nil}
     func refreshBatteryOnNextSample(){batteryTime = -.infinity}
+    func volumesChanged(){diskTime = -.infinity}
     func invalidate(){refreshBatteryOnNextSample();sensorTime = -.infinity;diskTime = -.infinity;ipTime = -.infinity;wifiTime = -.infinity;stopFrequency();MPResetTemperatures();sensors.reset()}
     private func readWiFi()->WiFiSnapshot? {
         guard let card=CWWiFiClient.shared().interface(),let name=card.interfaceName,card.powerOn() else{return nil}

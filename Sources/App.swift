@@ -11,7 +11,7 @@ final class Popup:NSPanel {
         isReleasedWhenClosed=false;collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];isMovableByWindowBackground=false
     }
     func show<V:View>(_ view:V,frame:NSRect){
-        let host=NSHostingView(rootView:view);host.wantsLayer=true;host.layer?.cornerRadius=19;host.layer?.masksToBounds=true
+        let host=NSHostingView(rootView:view);host.wantsLayer=true;host.layer?.cornerRadius=PulseLayout.radius;host.layer?.cornerCurve = .continuous;host.sizingOptions=[];host.layer?.masksToBounds=true
         contentView=host;setFrame(frame,display:true);orderFrontRegardless()
     }
     func discard(){orderOut(nil);contentView=nil}
@@ -19,17 +19,20 @@ final class Popup:NSPanel {
 final class AppDelegate:NSObject,NSApplicationDelegate {
     let monitor=Monitor()
     private var item:NSStatusItem!
-    private let main=Popup(title:"MacPulse",size:NSSize(width:320,height:620))
-    private let detail=Popup(title:"MacPulse Details",size:NSSize(width:420,height:660))
+    private let main=Popup(title:"MacPulse",size:NSSize(width:PulseLayout.overview,height:620))
+    private let detail=Popup(title:"MacPulse Details",size:NSSize(width:PulseLayout.detail,height:PulseLayout.height))
     private var localEvent:Any?,globalEvent:Any?,observers:[NSObjectProtocol]=[]
     private var active:MonitorSection?,hoverWork:DispatchWorkItem?
     func applicationDidFinishLaunching(_ notification:Notification){
         NSApp.setActivationPolicy(.accessory)
         item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         item.button?.image=NSImage(systemSymbolName:"waveform.path.ecg",accessibilityDescription:"MacPulse")
-        item.button?.image?.isTemplate=true;item.button?.toolTip="MacPulse";item.button?.target=self;item.button?.action=#selector(toggle)
+        item.button?.image?.isTemplate=true;item.button?.target=self;item.button?.action=#selector(toggle)
         applyAppearance();monitor.start()
         let center=NSWorkspace.shared.notificationCenter
+        for event in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            observers.append(center.addObserver(forName:event,object:nil,queue:.main){[weak self] _ in self?.monitor.volumesChanged()})
+        }
         observers.append(center.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main){[weak self]_ in
             self?.monitor.batteryWillSleep()
             self?.hide()
@@ -65,26 +68,35 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         guard !main.isVisible else{return};monitor.setVisible(true);active=nil
         main.show(SummaryView(monitor:monitor,choose:{[weak self] in self?.choose($0)},settings:{[weak self] in self?.settings()},close:{[weak self] in self?.hide()},contentHeight:{[weak self] height in
             DispatchQueue.main.async {self?.resizeSummary(height)}
-        }),frame:frame(width:320,height:620))
+        },hover:{[weak self] in self?.hover($0)}),frame:frame(width:PulseLayout.overview,height:620))
         NSApp.activate(ignoringOtherApps:true);main.makeKey();installDismissal()
     }
     private func resizeSummary(_ height:CGFloat){
         guard main.isVisible,height.isFinite else{return}
-        let target=frame(width:320,height:max(100,height))
+        let target=frame(width:PulseLayout.overview,height:max(99,height))
         guard abs(target.height-main.frame.height)>0.5 || abs(target.origin.y-main.frame.origin.y)>0.5 else{return}
         main.setFrame(target,display:true)
     }
-    private func choose(_ section:MonitorSection){
-        guard active != section else{return};hoverWork?.cancel()
-        let work=DispatchWorkItem{[weak self] in
-            guard let self,self.main.isVisible else{return};self.active=section;self.monitor.select(section)
-            self.detail.show(DetailView(monitor:self.monitor,section:section,close:{[weak self] in self?.closeDetail()}).id(section),frame:self.frame(width:420,height:660,beside:true))
-            NSApp.activate(ignoringOtherApps:true);self.detail.makeKey()
-        };hoverWork=work;DispatchQueue.main.asyncAfter(deadline:.now()+0.15,execute:work)
+    private func hover(_ section: MonitorSection?) {
+        hoverWork?.cancel()
+        // While adjusting preferences, moving over the preview must not dismiss them.
+        guard let section, active != section, active != nil || !detail.isVisible else {return}
+        let work=DispatchWorkItem { [weak self] in self?.choose(section) }
+        hoverWork=work
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.24,execute:work)
+    }
+    private func choose(_ section:MonitorSection) {
+        hoverWork?.cancel()
+        guard main.isVisible,active != section else{return}
+        active=section
+        monitor.select(section)
+        detail.show(DetailView(monitor:monitor,section:section,close:{[weak self] in self?.closeDetail()}).id(section),
+                    frame:frame(width:PulseLayout.detail,height:PulseLayout.height,beside:true))
+        detail.makeKey()
     }
     private func settings(){
         hoverWork?.cancel();active=nil;monitor.setVisible(true)
-        detail.show(SettingsView(changed:{[weak self] in self?.applyAppearance();self?.monitor.preferencesChanged()},close:{[weak self] in self?.closeDetail()}),frame:frame(width:420,height:580,beside:true));NSApp.activate(ignoringOtherApps:true);detail.makeKey()
+        detail.show(SettingsView(changed:{[weak self] in self?.applyAppearance();self?.monitor.preferencesChanged()},close:{[weak self] in self?.closeDetail()}),frame:frame(width:PulseLayout.detail,height:PulseLayout.height,beside:true));NSApp.activate(ignoringOtherApps:true);detail.makeKey()
     }
     private func applyAppearance(){
         let theme=UserDefaults.standard.string(forKey:"theme") ?? "system"
@@ -99,7 +111,13 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         guard localEvent==nil else{return}
         localEvent=NSEvent.addLocalMonitorForEvents(matching:[.keyDown]){[weak self] event in
             guard let self else{return event}
-            if event.type == .keyDown,event.keyCode==53{self.hide();return nil}
+            if event.type == .keyDown,event.keyCode==53 {
+                if self.detail.isVisible {self.closeDetail()} else {self.hide()}
+                return nil
+            }
+            if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers=="," {
+                self.settings();return nil
+            }
             if event.type == .keyDown,event.modifierFlags.contains(.command),event.charactersIgnoringModifiers=="q"{NSApp.terminate(nil);return nil}
             if event.modifierFlags.contains(.command),let key=event.charactersIgnoringModifiers {
                 let commands:[String:Selector]=["c":#selector(NSText.copy(_:)),"v":#selector(NSText.paste(_:)),"x":#selector(NSText.cut(_:)),"a":#selector(NSText.selectAll(_:))]

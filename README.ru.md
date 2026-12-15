@@ -1,45 +1,41 @@
 # MacPulse
 
-[English](README.md)
+[English](README.md) · **0.1.10 · сборка 61** · Apple silicon · macOS 14+
 
-![Нативные панели нагрузки, памяти, батареи и сети в строке меню.](docs/assets/hero-ru.png)
+Монитор в строке меню Mac показывает загрузку процессора и памяти, активность дисков, трафик, температуры и заряд батареи.
 
-[Локальная сборка](#локальная-сборка) · [Скриншоты](#скриншоты) · [Исходный выпуск](https://github.com/ginscorp/macpulse/releases/tag/v0.1.10-build.52)
+- Смотри скорость загрузки и отправки в Мбит/с и МБ/с. Сравнивай пики со средним за 30 секунд текущего трафика.
+- Переключай скорость и объём операций каждого физического диска. Проверяй ATA SMART по запросу, если диск и переходник поддерживают его.
+- Сравнивай общее время на батарее с работой без сна. Меняй порядок разделов, тему и размер сводки.
 
-MacPulse — нативный монитор процессора, памяти, дисков, батареи и сети в строке меню macOS. Версия **0.1.10 (сборка 52)** умеет автоматически выбирать активный Wi-Fi или Ethernet и поддерживает ручной выбор. Использует Swift, AppKit, SwiftUI, Objective-C и C.
+<p align="center"><a href="docs/assets/hero-ru.png"><img src="docs/assets/hero-ru.png" width="346" alt="Обзор"></a></p>
 
-## Возможности
+## Сборка и запуск
 
-- Смотрите нагрузку, память, диски, температуру и батарею из строки меню.
-- Открывайте отдельные панели с короткой историей и подробностями.
-- Выбирайте активный сетевой интерфейс автоматически или вручную.
-
-## Локальная сборка
-
-На Apple silicon с macOS 14+ и установленными инструментами командной строки Xcode соберите приложение в новой папке:
+В выпуск входят исходники. Установи Python 3 и Xcode Command Line Tools. Из папки распакованных исходников выполни команды, указав новый путь для сборки.
 
 ```sh
-python3 tools/build.py /tmp/macpulse-local-build
-open /tmp/macpulse-local-build/MacPulse.app
+python3 tools/build.py /tmp/macpulse-61
+open /tmp/macpulse-61/MacPulse.app
 ```
 
-Приложение получает локальную подпись. В публичном выпуске доступны архивы исходников. При запросе публичного IP приложение может обратиться к ipwho.is. Для показа идентификаторов сети Wi-Fi macOS может запросить доступ к геопозиции. Доступность показателей зависит от оборудования и системы. Локальная сборка не нотариализована Apple.
+Скрипт компилирует Swift, Objective-C и C, локально подписывает приложение и проверяет подпись. Нотариальной проверки Apple нет. Нажми на пульс в строке меню. Esc возвращает из подробностей в сводку.
 
-## Скриншоты
+## Сравнение с тестом скорости
 
-Кадры показывают реальный интерфейс на вымышленных данных.
+В «Сети» выбери основное подключение и начни замер за 30 секунд. Дождись первого отсчёта и запусти тест скорости. Меню можно закрыть. Замер учитывает локальный трафик и простои до первого отсчёта через 30 секунд или позже. Сравни пики загрузки и отправки отдельно.
+
+## Приватность и оборудование
+
+Проверка внешнего IP включена по умолчанию. При открытом меню MacPulse может обращаться к ipwho.is, и сервис видит твой IP. Это можно отключить в настройках. Для имени Wi-Fi и BSSID может потребоваться разрешение на геолокацию. История остаётся в памяти. Набор датчиков зависит от оборудования. Запрос SMART может разбудить спящий диск.
+
+## Разделы
+
+Настоящий интерфейс с вымышленными показателями. Нажми на изображение, чтобы увеличить.
 
 <table>
-<tr>
-<td align="center" width="50%"><strong>Нагрузка CPU и GPU</strong><br><br><a href="docs/assets/cpu.png"><img src="docs/assets/cpu.png" width="360" alt="Нагрузка CPU и GPU"></a></td>
-<td align="center" width="50%"><strong>Состояние и заряд батареи</strong><br><br><a href="docs/assets/battery.png"><img src="docs/assets/battery.png" width="360" alt="Состояние и заряд батареи"></a></td>
-</tr>
-<tr>
-<td align="center" width="50%"><strong>Использование и давление памяти</strong><br><br><a href="docs/assets/memory.png"><img src="docs/assets/memory.png" width="360" alt="Использование и давление памяти"></a></td>
-<td align="center" width="50%"><strong>Трафик и выбор сетевого интерфейса</strong><br><br><a href="docs/assets/network.png"><img src="docs/assets/network.png" width="360" alt="Трафик и выбор сетевого интерфейса"></a></td>
-</tr>
+<tr><td width="50%" valign="top"><strong>Скорость сети и пики</strong><br><br><a href="docs/assets/network-ru.png"><img src="docs/assets/network-ru.png" width="356" alt="Скорость сети и пики"></a></td><td width="50%" valign="top"><strong>Физические диски</strong><br><br><a href="docs/assets/disks-ru.png"><img src="docs/assets/disks-ru.png" width="356" alt="Физические диски"></a></td></tr>
+<tr><td width="50%" valign="top"><strong>Батарея</strong><br><br><a href="docs/assets/battery-ru.png"><img src="docs/assets/battery-ru.png" width="356" alt="Батарея"></a></td><td width="50%" valign="top"><strong>CPU и GPU</strong><br><br><a href="docs/assets/cpu-ru.png"><img src="docs/assets/cpu-ru.png" width="356" alt="CPU и GPU"></a></td></tr>
 </table>
 
-## Лицензия и участие
-
-[Лицензия MIT](LICENSE) · [Уведомления сторонних авторов](THIRD_PARTY_NOTICES.md) · [AGENTS.md](AGENTS.md)
+[Память](docs/assets/memory-ru.png) · [MIT](LICENSE) · [Stats](THIRD_PARTY_NOTICES.md) · [AGENTS.md](AGENTS.md)

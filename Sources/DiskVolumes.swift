@@ -34,13 +34,21 @@ enum DiskVolumeMapping {
 // It reads the system's device map, never file contents.
 final class DiskVolumeReader {
     private let queue=DispatchQueue(label:"local.macpulse.disk-volume-map",qos:.utility)
-    private var running=false,lastRequest = -Double.infinity,signature=""
+    private var running=false,nextRequest = -Double.infinity,signature=""
+    private var generation=0
+    func invalidate() {
+        generation+=1
+        nextRequest = -.infinity
+    }
     func request(disks:[LiveDisk],completion:@escaping ([String:[String]])->Void) {
-        let key=disks.map{$0.name+":"+($0.model ?? "")}.sorted().joined(separator:"|")
+        let key=disks.map{$0.name+":"+($0.registryID.map(String.init) ?? $0.model ?? "")}.sorted().joined(separator:"|")
         let now=ProcessInfo.processInfo.systemUptime
-        if key != signature {signature=key;lastRequest = -.infinity;completion([:])}
-        guard !running,now-lastRequest>=15 else{return}
-        running=true;lastRequest=now
+        if key != signature {signature=key;invalidate();completion([:])}
+        // Mount, rename and removal events invalidate immediately. A slow
+        // fallback covers a missed notification without polling diskutil every 15s.
+        guard !disks.isEmpty,!running,now>=nextRequest else{return}
+        let request=generation
+        running=true
         queue.async { [weak self] in
             let task=Process(),pipe=Pipe()
             task.executableURL=URL(fileURLWithPath:"/usr/sbin/diskutil")
@@ -59,7 +67,9 @@ final class DiskVolumeReader {
             } catch { }
             DispatchQueue.main.async { [weak self] in
                 guard let self else{return};self.running=false
-                if self.signature==key {completion(map)} else {self.lastRequest = -.infinity}
+                guard self.generation==request else{return}
+                self.nextRequest=now+(map.isEmpty ? 15:120)
+                completion(map)
             }
         }
     }

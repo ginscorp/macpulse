@@ -3,10 +3,14 @@
 static inline CFUUIDRef ARNVMeClientID(void) { return kIONVMeSMARTUserClientTypeID; }
 static inline CFUUIDRef ARNVMeInterfaceID(void) { return kIONVMeSMARTInterfaceID; }
 static inline CFUUIDRef ARPluginInterfaceID(void) { return kIOCFPlugInInterfaceID; }
+#include <IOKit/storage/ata/ATASMARTLib.h>
+static inline CFUUIDRef MPATAClientID(void) { return kIOATASMARTUserClientTypeID; }
+static inline CFUUIDRef MPATAInterfaceID(void) { return kIOATASMARTInterfaceID; }
 #include <libproc.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
 #include <net/if.h>
+#include <net/if_mib.h>
 #include <net/route.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,13 +29,38 @@ static inline int ARProcessUsage(int pid, struct rusage_info_v2 *usage) {
 static inline int MPProcessEnergy(int pid, struct rusage_info_v6 *usage) {
     return proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)usage);
 }
-// NET_RT_IFLIST2 exposes 64-bit counters. The older getifaddrs if_data counters
-// wrap after 4 GiB, even within one interval on a fast Thunderbolt interface.
+// Use IFLIST2 to enumerate indexes only. Darwin's rtsock.c ALIGN_BYTES may
+// truncate the counters in an if_msghdr2 to 32 bits and round to KiB, even
+// though its fields are 64-bit. IFDATA_GENERAL returns struct if_data64.
 typedef struct {
     char name[IFNAMSIZ];
     uint64_t received, sent;
-    int up;
+    uint32_t index;
+    int up, fullWidth;
 } ARInterfaceCounters;
+static inline int MPInterfaceStats(const struct if_msghdr2 *info, ARInterfaceCounters *out) {
+    out->index = info->ifm_index;
+    int mib[] = {CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, info->ifm_index, IFDATA_GENERAL};
+    struct ifmibdata data = {0};
+    size_t size = sizeof(data);
+    if (sysctl(mib, 6, &data, &size, NULL, 0) == 0 && size == sizeof(data)) {
+        size_t length = strnlen(data.ifmd_name, IFNAMSIZ);
+        if (!length || length == IFNAMSIZ || (data.ifmd_flags & IFF_LOOPBACK)) return 0;
+        memcpy(out->name, data.ifmd_name, length + 1);
+        out->up = (data.ifmd_flags & IFF_UP) && (data.ifmd_flags & IFF_RUNNING);
+        out->received = data.ifmd_data.ifi_ibytes;
+        out->sent = data.ifmd_data.ifi_obytes;
+        out->fullWidth = 1;
+    } else {
+        // Keep older systems useful. Never mix the two sources in one delta.
+        if (!if_indextoname(info->ifm_index, out->name)) return 0;
+        out->up = (info->ifm_flags & IFF_UP) && (info->ifm_flags & IFF_RUNNING);
+        out->received = info->ifm_data.ifi_ibytes;
+        out->sent = info->ifm_data.ifi_obytes;
+        out->fullWidth = 0;
+    }
+    return 1;
+}
 static inline int ARReadInterfaces(ARInterfaceCounters *output, int capacity) {
     int mib[] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
     size_t size = 0;
@@ -51,12 +80,7 @@ static inline int ARReadInterfaces(ARInterfaceCounters *output, int capacity) {
             memcpy(&info, buffer + offset, sizeof(info));
             if (!(info.ifm_flags & IFF_LOOPBACK)) {
                 ARInterfaceCounters item = {0};
-                if (if_indextoname(info.ifm_index, item.name)) {
-                    item.received = info.ifm_data.ifi_ibytes;
-                    item.sent = info.ifm_data.ifi_obytes;
-                    item.up = (info.ifm_flags & IFF_UP) && (info.ifm_flags & IFF_RUNNING);
-                    output[count++] = item;
-                }
+                if (MPInterfaceStats(&info, &item)) output[count++] = item;
             }
         }
         offset += length;

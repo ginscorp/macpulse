@@ -1,45 +1,41 @@
 # MacPulse
 
-[Русский](README.ru.md)
+[Русский](README.ru.md) · **0.1.10 · build 61** · Apple silicon · macOS 14+
 
-![Native menu bar panels for CPU, memory, battery and network activity.](docs/assets/hero-en.png)
+See CPU, memory, disk activity, network traffic, temperatures and battery life in the Mac menu bar.
 
-[Build locally](#build-locally) · [Screenshots](#screenshots) · [Source release](https://github.com/ginscorp/macpulse/releases/tag/v0.1.10-build.52)
+- Read download and upload speeds in Mbit/s and MB/s. Compare peaks with a 30-second sample of existing traffic.
+- Switch between speed and total bytes for each physical drive. Check ATA SMART on demand where the drive and bridge support it.
+- Compare total time on battery with time awake. Reorder panels, switch themes or choose a compact overview.
 
-MacPulse is a native macOS menu bar monitor for processor, memory, disks, battery and network. Version **0.1.10 (build 52)** can detect the active Wi-Fi or Ethernet interface automatically and also supports manual selection. It uses Swift, AppKit, SwiftUI, Objective-C and C.
+<p align="center"><a href="docs/assets/hero-en.png"><img src="docs/assets/hero-en.png" width="346" alt="Overview"></a></p>
 
-## Features
+## Build and run
 
-- Read processor, memory, disk, temperature and battery metrics from the menu bar.
-- Open dedicated panels for short histories and underlying measurements.
-- Detect the active network interface automatically or choose one manually.
-
-## Build locally
-
-On Apple silicon with macOS 14+ and Xcode command line tools, build into a new directory:
+The release contains source code. Install Python 3 and Xcode Command Line Tools. From the extracted source directory, choose an unused output path.
 
 ```sh
-python3 tools/build.py /tmp/macpulse-local-build
-open /tmp/macpulse-local-build/MacPulse.app
+python3 tools/build.py /tmp/macpulse-61
+open /tmp/macpulse-61/MacPulse.app
 ```
 
-The build produces a locally signed app. The public release provides source archives. Public IP lookup can contact ipwho.is. macOS may ask for location permission to show local Wi-Fi network identifiers. Measurements depend on hardware and system support. The local build has no Apple notarization.
+The script compiles Swift, Objective-C and C, signs the app locally and verifies the signature. No Apple notarization. Click the waveform in the menu bar. Press Esc to return from a detail panel.
 
-## Screenshots
+## Compare with a speed test
 
-Visuals show the real interface using synthetic data.
+In Network, select the primary connection and start the 30-second sample. Wait for the first reading, then run your test. You can close the menu. The sample includes LAN traffic and idle time through the first reading at or after 30 seconds. Compare the download and upload peaks separately.
+
+## Privacy and hardware
+
+Public IP lookup is on by default. While the menu is open, it can contact ipwho.is, which sees your IP. Disable it in Settings. Showing Wi-Fi names and BSSID may require location permission. History stays in memory. Sensor support varies and SMART queries may wake a sleeping drive.
+
+## Panels
+
+Real views with synthetic readings. Select an image for full size.
 
 <table>
-<tr>
-<td align="center" width="50%"><strong>CPU and GPU activity</strong><br><br><a href="docs/assets/cpu.png"><img src="docs/assets/cpu.png" width="360" alt="CPU and GPU activity"></a></td>
-<td align="center" width="50%"><strong>Battery status and charging</strong><br><br><a href="docs/assets/battery.png"><img src="docs/assets/battery.png" width="360" alt="Battery status and charging"></a></td>
-</tr>
-<tr>
-<td align="center" width="50%"><strong>Memory usage and pressure</strong><br><br><a href="docs/assets/memory.png"><img src="docs/assets/memory.png" width="360" alt="Memory usage and pressure"></a></td>
-<td align="center" width="50%"><strong>Traffic and interface selection</strong><br><br><a href="docs/assets/network.png"><img src="docs/assets/network.png" width="360" alt="Traffic and interface selection"></a></td>
-</tr>
+<tr><td width="50%" valign="top"><strong>Network speed and peaks</strong><br><br><a href="docs/assets/network.png"><img src="docs/assets/network.png" width="356" alt="Network speed and peaks"></a></td><td width="50%" valign="top"><strong>Physical drives</strong><br><br><a href="docs/assets/disks.png"><img src="docs/assets/disks.png" width="356" alt="Physical drives"></a></td></tr>
+<tr><td width="50%" valign="top"><strong>Battery</strong><br><br><a href="docs/assets/battery.png"><img src="docs/assets/battery.png" width="356" alt="Battery"></a></td><td width="50%" valign="top"><strong>CPU and GPU</strong><br><br><a href="docs/assets/cpu.png"><img src="docs/assets/cpu.png" width="356" alt="CPU and GPU"></a></td></tr>
 </table>
 
-## License and contributions
-
-[MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [AGENTS.md](AGENTS.md)
+[Memory](docs/assets/memory.png) · [MIT](LICENSE) · [Stats](THIRD_PARTY_NOTICES.md) · [AGENTS.md](AGENTS.md)

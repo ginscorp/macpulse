@@ -8,8 +8,9 @@ final class LiveMetricReader {
     deinit {_ = mach_port_deallocate(mach_task_self_,host)}
     private var oldCPU:[[UInt32]]=[]
     private var oldTime:Double?
-    private var oldNetwork:[String:(UInt64,UInt64,Bool)]=[:]
-    private var oldDisks:[String:(UInt64,UInt64)]=[:]
+    private var oldNetwork:[String:TransferCounters]=[:]
+    private var oldDisks:[String:TransferCounters]=[:]
+    private var linkVolumes:[String:TransferVolume]=[:],diskVolumes:[String:TransferVolume]=[:]
     private var diskModels:[UInt64:String]=[:]
     private var oldProcesses:[Int32:(UInt64,UInt64,UInt64,UInt64)]=[:]
     private var oldEnergy:[Int32:(UInt64,UInt64)]=[:]
@@ -20,8 +21,8 @@ final class LiveMetricReader {
         guard mach_timebase_info(&scale)==KERN_SUCCESS,scale.denom>0 else{return nil}
         return Double(scale.numer)/Double(scale.denom)
     }()
-    func reset() {oldTime=nil;oldCPU=[];oldNetwork=[:];oldDisks=[:];oldProcesses=[:];oldEnergy=[:];processTime=nil;processes=[]}
-    func sample(details:Bool = false,energy:Bool = false)->LiveSample {
+    func reset() {oldTime=nil;oldCPU=[];linkVolumes=[:];diskVolumes=[:];oldNetwork=[:];oldDisks=[:];oldProcesses=[:];oldEnergy=[:];processTime=nil;processes=[]}
+    func sample(details:Bool = false,energy:Bool = false,includeGPU:Bool? = nil)->LiveSample {
         let now=ProcessInfo.processInfo.systemUptime,stamp=Date()
         let dt=oldTime.map{now-$0}
         if dt == nil || dt!<=0 || dt!>30 {reset()}
@@ -29,7 +30,7 @@ final class LiveMetricReader {
         let cpu=readCPU(),memory=readMemory(),network=readNetwork(interval),disks=readDisks(interval)
         if details {processes=readProcesses(now,energy:energy);processTime=now} else {processes=[];oldProcesses=[:];oldEnergy=[:];processTime=nil}
         oldTime=now
-        let gpu=details ? readGPU():nil
+        let gpu=(includeGPU ?? details) ? readGPU():nil
         let internet = InternetInterface.read(from: network)
         return LiveSample(date:stamp,uptime:now,cpu:cpu,memory:memory,interfaces:network,primary:internet.systemRoute,processes:processes,disks:disks,gpu:gpu?.utilization,gpuAllocated:gpu?.allocated,gpuInUse:gpu?.inUse,internetInterface:internet.uplink)
     }
@@ -64,27 +65,38 @@ final class LiveMetricReader {
         var counters=[ARInterfaceCounters](repeating:ARInterfaceCounters(),count:128)
         let count=ARReadInterfaces(&counters,Int32(counters.count))
         guard count>=0 else{oldNetwork=[:];return []}
-        var result:[LiveInterface]=[],next:[String:(UInt64,UInt64,Bool)]=[:]
+        var volumes=[String:TransferVolume]()
+        var result:[LiveInterface]=[],next:[String:TransferCounters]=[:]
         for var item in counters.prefix(Int(count)) {
             let name=withUnsafePointer(to:&item.name){$0.withMemoryRebound(to:CChar.self,capacity:Int(IFNAMSIZ)){String(cString:$0)}}
-            let up=item.up != 0,read=item.received,write=item.sent,old=oldNetwork[name]
-            let down=up && old?.2==true && interval != nil ? LiveMath.rate(read,old!.0,interval!):nil
-            let upload=up && old?.2==true && interval != nil ? LiveMath.rate(write,old!.1,interval!):nil
-            next[name]=(read,write,up);result.append(LiveInterface(name:name,up:up,download:down,upload:upload))
+            let up=item.up != 0
+            let counters=TransferCounters(identity:UInt64(item.index),received:item.received,sent:item.sent,fullWidth:item.fullWidth != 0)
+            let (down,upload)=counters.rates(since:up ? oldNetwork[name]:nil,interval:interval)
+            if up {
+                volumes[name]=TransferVolume.next(oldNetwork[name],counters,total:linkVolumes[name],interval:interval)
+                next[name]=counters
+            }
+            result.append(LiveInterface(name:name,up:up,download:down,upload:upload,index:item.index,volume:volumes[name]))
         }
-        oldNetwork=next;return result.sorted{$0.name<$1.name}
+        linkVolumes=volumes;oldNetwork=next;return result.sorted{$0.name<$1.name}
     }
     private func readProcesses(_ now:Double,energy:Bool)->[LiveProcess] {
         let required=proc_listpids(UInt32(PROC_ALL_PIDS),0,nil,0)
-        guard required>0 else{return []}
+        // A failed enumeration cannot be the baseline for the next interval.
+        guard required>0 else{oldProcesses=[:];oldEnergy=[:];return []}
         let capacity=min(8192,Int(required)/MemoryLayout<Int32>.size+128)
         var pids=[Int32](repeating:0,count:capacity)
         let bytes=proc_listpids(UInt32(PROC_ALL_PIDS),0,&pids,Int32(capacity*MemoryLayout<Int32>.size))
-        guard bytes>0 else{return []}
+        guard bytes>0 else{oldProcesses=[:];oldEnergy=[:];return []}
         let dt=processTime.map{now-$0};var next:[Int32:(UInt64,UInt64,UInt64,UInt64)]=[:],result:[LiveProcess]=[];var energies:[Int32:(UInt64,UInt64)]=[:]
-        for pid in pids.prefix(min(capacity,Int(bytes)/MemoryLayout<Int32>.size)) where pid>0 {
+        let count=min(capacity,Int(bytes)/MemoryLayout<Int32>.size)
+        next.reserveCapacity(count);result.reserveCapacity(count)
+        var nameBytes=[CChar](repeating:0,count:128)
+        for pid in pids.prefix(count) where pid>0 {
             var usage=rusage_info_v2();guard ARProcessUsage(pid,&usage)==0 else{continue}
-            var nameBytes=[CChar](repeating:0,count:128);guard proc_name(pid,&nameBytes,UInt32(nameBytes.count))>0 else{continue}
+            let length=Int(proc_name(pid,&nameBytes,UInt32(nameBytes.count)))
+            guard length>0,length<nameBytes.count else{continue}
+            nameBytes[length]=0
             let name=String(cString:nameBytes);guard !name.unicodeScalars.contains(where:{$0.value<32}) else{continue}
             let (time,overflow)=usage.ri_user_time.addingReportingOverflow(usage.ri_system_time);guard !overflow else{continue}
             let old=oldProcesses[pid],same=old?.0==usage.ri_proc_start_abstime
@@ -114,21 +126,25 @@ final class LiveMetricReader {
         return nil
     }
     private func readDisks(_ interval:Double?)->[LiveDisk] {
-        var iterator:io_iterator_t=0;guard IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching("IOBlockStorageDriver"),&iterator)==KERN_SUCCESS else{return []};defer{IOObjectRelease(iterator)}
-        var next:[String:(UInt64,UInt64)]=[:],result:[LiveDisk]=[],seen=Set<UInt64>()
+        var iterator:io_iterator_t=0;guard IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching("IOBlockStorageDriver"),&iterator)==KERN_SUCCESS else{oldDisks=[:];return []};defer{IOObjectRelease(iterator)}
+        var volumes=[String:TransferVolume]()
+        var next:[String:TransferCounters]=[:],result:[LiveDisk]=[],seen=Set<UInt64>()
         while case let item=IOIteratorNext(iterator),item != 0 {
             defer{IOObjectRelease(item)}
             guard let name=NVMeHealthReader.wholeBSD(item),let stats=IORegistryEntryCreateCFProperty(item,"Statistics" as CFString,kCFAllocatorDefault,0)?.takeRetainedValue() as? [String:Any],let read=(stats["Bytes (Read)"] as? NSNumber)?.uint64Value,let write=(stats["Bytes (Write)"] as? NSNumber)?.uint64Value else{continue}
-            let old=oldDisks[name]
             var registryID:UInt64=0
             let identified=IORegistryEntryGetRegistryEntryID(item,&registryID)==KERN_SUCCESS
             if identified {seen.insert(registryID)}
             let model=(identified ? diskModels[registryID]:nil) ?? diskModel(item)
             if identified,let model {diskModels[registryID]=model}
-            result.append(LiveDisk(name:name,read:old != nil && interval != nil ? LiveMath.rate(read,old!.0,interval!):nil,write:old != nil && interval != nil ? LiveMath.rate(write,old!.1,interval!):nil,model:model));next[name]=(read,write)
+            let counters=TransferCounters(identity:identified ? registryID:nil,received:read,sent:write)
+            let (r,w)=counters.rates(since:oldDisks[name],interval:interval)
+            if identified { volumes[name]=TransferVolume.next(oldDisks[name],counters,total:diskVolumes[name],interval:interval) }
+            result.append(LiveDisk(name:name,read:r,write:w,model:model,registryID:counters.identity,volume:volumes[name]))
+            next[name]=counters
         }
         diskModels=diskModels.filter{seen.contains($0.key)}
-        oldDisks=next;return result.sorted{$0.name<$1.name}
+        diskVolumes=volumes;oldDisks=next;return result.sorted{$0.name<$1.name}
     }
     private func diskModel(_ driver:io_registry_entry_t)->String? {
         var current=driver,owned=false

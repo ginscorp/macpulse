@@ -9,7 +9,7 @@ struct SensorReading:Identifiable {
 enum SensorGuide {
     // HID product names and model-scoped SMC labels follow the bundled Stats MIT reference.
     // Probe suffixes are hardware identifiers, not a count or topology of CPU cores.
-    static func readings(_ d:Details)->[SensorReading] {
+    static func readings(_ d:Details,compactOnly:Bool=false)->[SensorReading] {
         let raw=d.sensors.filter{$0.value.isFinite}
         func group(_ prefix:String,_ fallback:(Sensor)->Bool={_ in false})->[Sensor] {
             let hid=raw.filter{$0.id.hasPrefix("HID:"+prefix) && $0.unit=="°C"}
@@ -30,6 +30,7 @@ enum SensorGuide {
             rows.append(SensorReading(id:fan.id,title:fan.name,unit:"rpm",value:fan.value,sources:[fan.id],explanation:tr("Фактические обороты в минуту. Ноль означает остановку, а не ошибку. MacPulse только читает показание и не меняет управление.","Measured revolutions per minute. Zero means stopped, not a read error. MacPulse reads only; it does not control the fan.")))
         }
         if !raw.contains(where:{$0.unit=="rpm"}) {rows.append(SensorReading(id:"fan-unavailable",title:tr("Вентилятор","Fan"),unit:"rpm",value:nil,sources:[],explanation:tr("Обороты не получены. Mac может быть без вентилятора; отсутствие показания не означает 0 rpm.","No speed reading. This Mac may be fanless; missing data does not mean 0 rpm.")))}
+        if compactOnly {return rows}
         let gpu=group("GPU MTR Temp Sensor",{$0.name.hasPrefix("GPU")})
         for (i,s) in gpu.sorted(by:{$0.id.localizedStandardCompare($1.id) == .orderedAscending}).enumerated(){add("gpu-\(i)","GPU · \(i+1)",[s],tr("Температурная точка графического процессора. Нумерация строк не означает номер графического ядра.","GPU temperature probe. Row numbering does not identify a GPU core."))}
         add("isp","Image Signal Processor",group("ISP MTR Temp Sensor"),tr("Блок обработки изображения, в том числе камеры.","Image processing block, including camera processing."))
@@ -45,7 +46,7 @@ enum SensorGuide {
         }
         return rows
     }
-    static func compact(_ d:Details)->[SensorReading] {readings(d).filter{["ane","battery","cpu-e","cpu-p"].contains($0.id) || $0.unit=="rpm"}}
+    static func compact(_ d:Details)->[SensorReading] {readings(d,compactOnly:true)}
     static func description(_ s:Sensor)->String {
         if s.unit=="rpm" {return tr("Фактическая скорость вентилятора; 0 rpm — остановлен. Управление не меняется.","Actual fan speed; 0 rpm means stopped. Control is not changed.")}
         let key=s.id.replacingOccurrences(of:"HID:",with:"")

@@ -32,6 +32,7 @@ struct NetworkFrameParser {
 // No DNS, socket addresses, packet contents or persistent logs.
 final class NetworkProcesses {
     private var process:Process?,timer:DispatchSourceTimer?
+    var active:Bool {timer != nil}
     private let queue=DispatchQueue(label:"local.macpulse.network",qos:.utility)
     private var generation=0,parser=NetworkFrameParser()
     var onUpdate:(([NetworkProcess])->Void)?
@@ -40,7 +41,9 @@ final class NetworkProcesses {
         guard timer==nil else{return};generation+=1
         queue.async{self.parser=NetworkFrameParser()}
         let source=DispatchSource.makeTimerSource(queue:.main)
-        source.schedule(deadline:.now(),repeating:5,leeway:.milliseconds(200))
+        // Moving the pointer across Network on the way to another panel
+        // should not launch a helper at all.
+        source.schedule(deadline:.now() + .milliseconds(500),repeating:5,leeway:.milliseconds(200))
         source.setEventHandler{[weak self] in self?.sample()};timer=source;source.resume()
     }
     private func sample(){
@@ -70,7 +73,7 @@ final class NetworkProcesses {
                 guard let self,self.generation==token else{return};self.process=nil
                 self.previousRowsEmpty=result?.isEmpty ?? true
                 if let result{self.onUpdate?(Array(result.prefix(30)));self.onState?(tr("Трафик процессов · раз в 5 секунд","Process traffic · every 5 seconds"))}
-                else{self.onState?(tr("Счетчики процессов недоступны","Process counters unavailable"))}
+                else{self.onUpdate?([]);self.onState?(tr("Счетчики процессов недоступны","Process counters unavailable"))}
             }
         }
     }
@@ -79,6 +82,6 @@ final class NetworkProcesses {
         if child.isRunning{child.terminate()}
         DispatchQueue.global(qos:.utility).asyncAfter(deadline:.now()+1){if child.isRunning{kill(child.processIdentifier,SIGKILL)}}
     }
-    func stop(){generation+=1;timer?.cancel();timer=nil;if let child=process{Self.end(child)};process=nil;previousRowsEmpty=true;onUpdate?([])}
+    func stop(){guard timer != nil || process != nil else{return};generation+=1;timer?.cancel();timer=nil;if let child=process{Self.end(child)};process=nil;previousRowsEmpty=true;onUpdate?([]);onState?("")}
     deinit{timer?.cancel();if let process{Self.end(process)}}
 }
